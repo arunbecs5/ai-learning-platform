@@ -30,7 +30,7 @@ export function Sidebar({ mobile = false }: SidebarProps) {
           </span>
           {!collapsed && (
             <div className="min-w-0 leading-tight">
-              <p className="truncate text-sm font-semibold text-foreground">HR Agent Platform</p>
+              <p className="truncate text-sm font-semibold text-foreground">AI Agent Platform POC</p>
               <p className="truncate text-[11px] text-muted-foreground">AI Operations Console</p>
             </div>
           )}

@@ -1,4 +1,4 @@
-# HR Agent Platform — Greenfield POC
+# AI Agent Platform POC
 
 Standalone synthetic HRMS + AI agent management platform. No existing HRMS or PeoplePulse repository is required.
 

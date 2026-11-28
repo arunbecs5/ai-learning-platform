@@ -1,4 +1,4 @@
-"""HR Agent Platform API entrypoint: `uvicorn app.main:app`."""
+"""AI Agent Platform API entrypoint: `uvicorn app.main:app`."""
 from __future__ import annotations
 
 import asyncio
@@ -67,7 +67,7 @@ async def lifespan(app: FastAPI):
 
 def create_app() -> FastAPI:
     settings = get_settings()
-    app = FastAPI(title="HR Agent Platform API", version="0.2.0", lifespan=lifespan)
+    app = FastAPI(title="AI Agent Platform API", version="0.2.0", lifespan=lifespan)
     app.add_middleware(CORSMiddleware, allow_origins=list(settings.cors_origins),
                        allow_methods=["*"], allow_headers=["*"])
     register_exception_handlers(app)
