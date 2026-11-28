@@ -1,0 +1,72 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Enterprise theme tokens: HSL channels (navy / slate). Dark mode via `.dark` on <html>. */
+:root {
+  --background: 210 33% 97%;
+  --surface: 0 0% 100%;
+  --surface-2: 214 32% 95%;
+  --border: 214 25% 88%;
+  --foreground: 222 47% 11%;
+  --muted: 214 32% 94%;
+  --muted-foreground: 215 16% 42%;
+  --primary: 217 71% 33%;
+  --primary-foreground: 0 0% 100%;
+  --accent: 199 80% 40%;
+  --success: 152 60% 32%;
+  --warning: 32 90% 40%;
+  --danger: 0 68% 48%;
+  --info: 205 80% 40%;
+  --sidebar: 0 0% 100%;
+  --sidebar-foreground: 215 25% 27%;
+  --sidebar-border: 214 25% 88%;
+  --shadow: 222 47% 11%;
+  color-scheme: light;
+}
+
+.dark {
+  --background: 222 40% 8%;
+  --surface: 222 34% 12%;
+  --surface-2: 222 30% 16%;
+  --border: 220 25% 22%;
+  --foreground: 210 30% 94%;
+  --muted: 222 28% 18%;
+  --muted-foreground: 215 18% 66%;
+  --primary: 213 90% 62%;
+  --primary-foreground: 222 47% 8%;
+  --accent: 190 80% 55%;
+  --success: 152 55% 50%;
+  --warning: 38 92% 58%;
+  --danger: 0 80% 66%;
+  --info: 205 85% 62%;
+  --sidebar: 222 42% 10%;
+  --sidebar-foreground: 214 25% 80%;
+  --sidebar-border: 220 25% 20%;
+  --shadow: 0 0% 0%;
+  color-scheme: dark;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    @apply bg-background font-sans text-foreground antialiased;
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+  }
+  *:focus-visible {
+    @apply outline-none ring-2 ring-primary/60 ring-offset-1 ring-offset-background;
+  }
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: hsl(var(--border));
+    border-radius: 8px;
+    border: 2px solid hsl(var(--background));
+  }
+}

@@ -1,0 +1,34 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: postgres-pvc, namespace: hr-agent}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 10Gi}}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: postgres, namespace: hr-agent}
+spec:
+  serviceName: postgres
+  replicas: 1
+  selector: {matchLabels: {app: postgres}}
+  template:
+    metadata: {labels: {app: postgres}}
+    spec:
+      containers:
+      - name: postgres
+        image: postgres:16-alpine
+        ports: [{containerPort: 5432}]
+        env:
+        - {name: POSTGRES_DB, value: hragent}
+        - {name: POSTGRES_USER, value: hragent}
+        - {name: POSTGRES_PASSWORD, value: CHANGE_ME}
+        volumeMounts: [{name: data, mountPath: /var/lib/postgresql/data}]
+      volumes: [{name: data, persistentVolumeClaim: {claimName: postgres-pvc}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: postgres, namespace: hr-agent}
+spec:
+  selector: {app: postgres}
+  ports: [{port: 5432, targetPort: 5432}]

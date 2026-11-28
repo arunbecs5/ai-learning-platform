@@ -1,0 +1,132 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-hragent}
+      POSTGRES_USER: ${POSTGRES_USER:-hragent}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local-change-me}
+    ports: ["5432:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./database/init.sql:/docker-entrypoint-initdb.d/001-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  qdrant:
+    image: qdrant/qdrant:v1.12.5
+    ports: ["6333:6333"]
+    volumes: [qdrantdata:/qdrant/storage]
+
+  redis:
+    image: redis:7-alpine
+    ports: ["6379:6379"]
+
+  ollama:
+    image: ollama/ollama:latest
+    ports: ["11434:11434"]
+    volumes: [ollamadata:/root/.ollama]
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+
+  # One-shot model pull (llama3.2 + nomic-embed-text). Re-run with:
+  #   docker compose run --rm ollama-pull
+  ollama-pull:
+    image: ollama/ollama:latest
+    depends_on:
+      ollama: {condition: service_started}
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        echo "Waiting for Ollama..."
+        i=0
+        until ollama list >/dev/null 2>&1; do
+          i=$$((i+1))
+          if [ "$$i" -gt 60 ]; then echo "Ollama did not become ready"; exit 1; fi
+          sleep 2
+        done
+        echo "Pulling llama3.2..."
+        ollama pull llama3.2
+        echo "Pulling nomic-embed-text..."
+        ollama pull nomic-embed-text
+        echo "Ollama models ready."
+        ollama list
+    restart: "no"
+    profiles: ["ollama-pull"]
+
+  minio:
+    # minio/minio:RELEASE.2024-12-18T13-15-44Z is no longer pullable (MinIO stopped publishing community images to
+    # Docker Hub/Quay), so default to the S3/MinIO-API compatible fork that works. Override with MINIO_IMAGE.
+    image: ${MINIO_IMAGE:-pgsty/silo:latest}
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:-minioadmin123}
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - miniodata:/data
+
+  api:
+    build: ./hr-agent-api
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-hragent}:${POSTGRES_PASSWORD:-local-change-me}@postgres:5432/${POSTGRES_DB:-hragent}
+      QDRANT_URL: http://qdrant:6333
+      MINIO_ENDPOINT: ${MINIO_ENDPOINT:-minio:9000}
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-minioadmin}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-minioadmin123}
+      MINIO_BUCKET: ${MINIO_BUCKET:-hr-documents}
+      MINIO_SECURE: ${MINIO_SECURE:-false}
+      MIGRATIONS_PATH: /app/migrations
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://ollama:11434}
+      LLM_PROVIDER: ${LLM_PROVIDER:-auto}
+      OLLAMA_ENABLED: ${OLLAMA_ENABLED:-true}
+      OLLAMA_CHAT_MODEL: ${OLLAMA_CHAT_MODEL:-llama3.2}
+      OLLAMA_EMBEDDING_MODEL: ${OLLAMA_EMBEDDING_MODEL:-nomic-embed-text}
+    ports: ["8000:8000"]
+    depends_on:
+      postgres: {condition: service_healthy}
+      qdrant: {condition: service_started}
+      minio: {condition: service_started}
+      ollama: {condition: service_started}
+
+  agent-runtime:
+    build: ./hr-agent-runtime
+    env_file: .env
+    environment:
+      API_BASE_URL: http://api:8000
+    ports: ["8010:8010"]
+    depends_on: [api]
+
+  ui:
+    build: ./hr-agent-ui
+    ports: ["5173:5173"]
+    depends_on: [api, agent-runtime]
+
+  gitlab-mcp:
+    build: ./hr-agent-integrations/gitlab-mcp
+    env_file: .env
+    profiles: ["integrations"]
+    ports: ["8021:8021"]
+
+  redmine-mcp:
+    build: ./hr-agent-integrations/redmine-mcp
+    env_file: .env
+    profiles: ["integrations"]
+    ports: ["8022:8022"]
+
+volumes:
+  pgdata:
+  qdrantdata:
+  miniodata:
+  ollamadata:
