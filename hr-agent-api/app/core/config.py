@@ -100,6 +100,8 @@ class Settings:
     migrations_path: str = "/app/migrations"
     local_storage_dir: str = "/tmp/hr-docs"
     max_upload_mb: int = 25
+    redmine_url: str = ""
+    redmine_api_key: str = field(default="", repr=False)
 
     @property
     def openai_configured(self) -> bool:
@@ -169,4 +171,6 @@ def get_settings() -> Settings:
         migrations_path=_env("MIGRATIONS_PATH", "/app/migrations"),
         local_storage_dir=_env("LOCAL_STORAGE_DIR", "/tmp/hr-docs"),
         max_upload_mb=max(1, _env_int("MAX_UPLOAD_MB", 25)),
+        redmine_url=_env("REDMINE_URL"),
+        redmine_api_key=_env("REDMINE_API_KEY"),
     )

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { FileText, Paperclip, Send, Users, X } from 'lucide-react';
+import { FileText, Paperclip, Send, Ticket, Users, X } from 'lucide-react';
 import { errorMessage } from '../api/client';
 import { askAgent, getEmployeeDetail, getWorkforceSummary, listEmployees } from '../api/hrms';
 import type { ChatResponse } from '../api/types';
@@ -14,7 +14,7 @@ import { PageHeader } from '../components/ui/PageHeader';
 import { Select } from '../components/ui/Select';
 import { formatMs, isFallbackMode } from '../lib/format';
 
-type Mode = 'document' | 'hrms';
+type Mode = 'document' | 'hrms' | 'redmine';
 
 interface Turn {
   role: 'user' | 'assistant';
@@ -37,11 +37,20 @@ const HRMS_QUICK = [
   'Break down employees by department',
 ];
 
+const REDMINE_QUICK = [
+  'List Redmine projects',
+  'Show open issues in HR Agent Demo',
+  'Summarize Redmine issue #1',
+  'What tickets are open?',
+];
+
 export function AskAgentPage() {
   const [params] = useSearchParams();
-  const initialMode: Mode = params.get('employee') ? 'hrms' : 'document';
+  const initialMode: Mode = params.get('employee') ? 'hrms' : params.get('mode') === 'redmine' ? 'redmine' : 'document';
   const [mode, setMode] = useState<Mode>(initialMode);
-  const [question, setQuestion] = useState(mode === 'document' ? DOC_QUICK[0] : HRMS_QUICK[0]);
+  const [question, setQuestion] = useState(
+    mode === 'document' ? DOC_QUICK[0] : mode === 'redmine' ? REDMINE_QUICK[0] : HRMS_QUICK[0],
+  );
   const [employeeCode, setEmployeeCode] = useState(params.get('employee') || '');
   const [file, setFile] = useState<File | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -54,15 +63,21 @@ export function AskAgentPage() {
     if (emp) {
       setEmployeeCode(emp);
       setMode('hrms');
+    } else if (params.get('mode') === 'redmine') {
+      setMode('redmine');
     }
   }, [params]);
 
   useEffect(() => {
+    setTurns([]);
     if (mode === 'document') {
-      setQuestion((q) => (HRMS_QUICK.includes(q) ? DOC_QUICK[0] : q));
+      setQuestion((q) => (HRMS_QUICK.includes(q) || REDMINE_QUICK.includes(q) ? DOC_QUICK[0] : q));
+    } else if (mode === 'redmine') {
+      setFile(null);
+      setQuestion((q) => (DOC_QUICK.includes(q) || HRMS_QUICK.includes(q) ? REDMINE_QUICK[0] : q));
     } else {
       setFile(null);
-      setQuestion((q) => (DOC_QUICK.includes(q) ? HRMS_QUICK[0] : q));
+      setQuestion((q) => (DOC_QUICK.includes(q) || REDMINE_QUICK.includes(q) ? HRMS_QUICK[0] : q));
     }
   }, [mode]);
 
@@ -82,9 +97,10 @@ export function AskAgentPage() {
       const history = turns.map(({ role, content }) => ({ role, content }));
       const res = await askAgent({
         question: q,
+        mode,
         employee_code: mode === 'hrms' ? employeeCode.trim() || undefined : undefined,
         file: mode === 'document' ? file : null,
-        history: mode === 'hrms' ? history : undefined,
+        history: mode === 'document' ? undefined : history,
       });
       return { q, res };
     },
@@ -141,19 +157,27 @@ export function AskAgentPage() {
     ];
   }, [employeesQ.data]);
 
-  const quick = mode === 'document' ? DOC_QUICK : HRMS_QUICK;
+  const quick = mode === 'document' ? DOC_QUICK : mode === 'redmine' ? REDMINE_QUICK : HRMS_QUICK;
+  const chatMode = mode === 'hrms' || mode === 'redmine';
 
   return (
     <>
       <PageHeader
         title="Ask Agent"
-        description="Multi-turn HRMS/policy chat (follow-ups supported), or general PDF summarize/Q&A."
+        description="HRMS/policy chat, Redmine tickets via MCP tools, or general PDF summarize/Q&A."
         actions={
-          <Link to="/hrms/data">
-            <Button size="sm" variant="outline">
-              Browse HRMS data
-            </Button>
-          </Link>
+          <div className="flex flex-wrap gap-2">
+            <Link to="/integrations/mcp">
+              <Button size="sm" variant="outline">
+                MCP Servers
+              </Button>
+            </Link>
+            <Link to="/hrms/data">
+              <Button size="sm" variant="outline">
+                Browse HRMS data
+              </Button>
+            </Link>
+          </div>
         }
       />
 
@@ -166,13 +190,17 @@ export function AskAgentPage() {
           <Users className="h-4 w-4" aria-hidden />
           HRMS / Policy agents
         </Button>
+        <Button size="sm" variant={mode === 'redmine' ? 'primary' : 'outline'} onClick={() => setMode('redmine')}>
+          <Ticket className="h-4 w-4" aria-hidden />
+          Redmine
+        </Button>
       </div>
 
       <div className="grid gap-4 lg:grid-cols-[1.4fr_1fr]">
         <Card>
           <CardHeader
             actions={
-              mode === 'hrms' && turns.length > 0 ? (
+              chatMode && turns.length > 0 ? (
                 <Button size="sm" variant="outline" onClick={() => setTurns([])}>
                   Clear chat
                 </Button>
@@ -183,11 +211,13 @@ export function AskAgentPage() {
             <CardDescription>
               {mode === 'document'
                 ? 'Works for any PDF/TXT/DOCX — not tied to an employee.'
-                : 'Ask company headcount, leave, attendance, or policy. Short follow-ups like “by department?” or “active only” use prior turns.'}
+                : mode === 'redmine'
+                  ? 'Asks Redmine via the same tools as Redmine MCP (projects, issues, issue detail).'
+                  : 'Ask company headcount, leave, attendance, or policy. Short follow-ups like “by department?” use prior turns.'}
             </CardDescription>
           </CardHeader>
           <CardContent>
-            {mode === 'hrms' && turns.length > 0 && (
+            {chatMode && turns.length > 0 && (
               <div ref={threadRef} className="mb-4 max-h-80 space-y-3 overflow-y-auto rounded-md border border-border bg-surface/50 p-3">
                 {turns.map((t, i) => (
                   <div key={`${t.role}-${i}`} className={`text-sm ${t.role === 'user' ? 'text-foreground' : 'text-muted-foreground'}`}>
@@ -250,9 +280,13 @@ export function AskAgentPage() {
                 placeholder={
                   mode === 'document'
                     ? 'Summarize this document… or ask a specific question'
-                    : turns.length
-                      ? 'Follow up, e.g. “active only” or “by department”…'
-                      : 'Ask about headcount, leave, attendance, or policy…'
+                    : mode === 'redmine'
+                      ? turns.length
+                        ? 'Follow up, e.g. “show issue #1”…'
+                        : 'Ask about Redmine projects or issues…'
+                      : turns.length
+                        ? 'Follow up, e.g. “active only” or “by department”…'
+                        : 'Ask about headcount, leave, attendance, or policy…'
                 }
               />
 
@@ -317,14 +351,22 @@ export function AskAgentPage() {
         <Card>
           <CardHeader>
             <CardTitle>
-              {mode === 'document' ? 'How document ask works' : isWorkforce ? 'Verify company headcount' : 'Verify against master data'}
+              {mode === 'document'
+                ? 'How document ask works'
+                : mode === 'redmine'
+                  ? 'Redmine MCP tools'
+                  : isWorkforce
+                    ? 'Verify company headcount'
+                    : 'Verify against master data'}
             </CardTitle>
             <CardDescription>
               {mode === 'document'
                 ? 'Document Agent extracts text and answers via Ollama when available.'
-                : isWorkforce
-                  ? 'Live totals from GET /api/hrms/workforce — compare with the agent answer.'
-                  : 'Leave balances for the employee used in the last personal HRMS answer.'}
+                : mode === 'redmine'
+                  ? 'Live calls to self-hosted Redmine (same REST as list_redmine_projects / issues).'
+                  : isWorkforce
+                    ? 'Live totals from GET /api/hrms/workforce — compare with the agent answer.'
+                    : 'Leave balances for the employee used in the last personal HRMS answer.'}
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -334,6 +376,29 @@ export function AskAgentPage() {
                 <li>Ask “Summarize…” or a specific question.</li>
                 <li>Also available from Agent Builder → Execute with an attachment.</li>
               </ol>
+            ) : mode === 'redmine' ? (
+              <div className="space-y-3 text-sm text-muted-foreground">
+                <ol className="list-decimal space-y-2 pl-4">
+                  <li>Open Ask Agent → Redmine (or go to /agents/ask?mode=redmine).</li>
+                  <li>Try a quick prompt, e.g. “List Redmine projects”.</li>
+                  <li>Follow up with “Summarize issue #1” or “Show open issues”.</li>
+                </ol>
+                <p>
+                  UI: <a className="text-primary underline" href="http://localhost:3000" target="_blank" rel="noreferrer">localhost:3000</a>
+                  {' · '}
+                  MCP: <Link className="text-primary underline" to="/integrations/mcp">Integrations → MCP Servers</Link>
+                </p>
+                {lastMeta?.notice && <p className="rounded-md border border-border bg-surface px-3 py-2 text-xs text-foreground">{lastMeta.notice}</p>}
+                {lastMeta?.sources?.length ? (
+                  <ul className="space-y-1 text-xs">
+                    {lastMeta.sources.map((s) => (
+                      <li key={`${s.title}-${s.source}`} className="font-mono">
+                        {s.title} <span className="text-muted-foreground">({s.source})</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+              </div>
             ) : isWorkforce ? (
               workforceQ.isLoading ? (
                 <LoadingState label="Loading workforce…" />

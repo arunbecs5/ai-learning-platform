@@ -12,6 +12,7 @@ from app.services.document_ask import DEFAULT_QUESTION, ask_about_bytes
 from app.services.llm import get_llm_service
 from app.services.parsing import SUPPORTED_EXTENSIONS, extension_of
 from app.services.qdrant_store import get_knowledge_store
+from app.services.redmine_ask import handle_redmine_ask
 
 router = APIRouter(prefix="/api", tags=["chat"])
 
@@ -47,12 +48,20 @@ async def chat_ask(
     employee_code: str | None = Form(None),
     user_email: str = Form("employee@demo.local"),
     history: str | None = Form(None),
+    mode: str | None = Form(None),
     file: UploadFile | None = File(None),
     pool=Depends(get_pool),
 ):
-    """Ask any agent path: HRMS/policy chat, or general document summarize/Q&A with an attachment."""
+    """Ask any agent path: HRMS/policy, Redmine MCP tools, or document summarize/Q&A with an attachment."""
     q = (question or "").strip()
     turns = _parse_history(history)
+    ask_mode = (mode or "").strip().lower()
+
+    if ask_mode in {"redmine", "mcp-redmine", "integrations"}:
+        if not q:
+            raise HTTPException(status_code=422, detail="question is required for Redmine mode")
+        return await handle_redmine_ask(
+            pool, get_llm_service(), question=q, history=turns, user_email=user_email)
 
     if file is not None and file.filename:
         if not q:

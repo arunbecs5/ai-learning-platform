@@ -72,9 +72,11 @@ export async function askAgent(opts: {
   employee_code?: string;
   file?: File | null;
   history?: { role: string; content: string }[];
+  mode?: 'document' | 'hrms' | 'redmine';
 }): Promise<ChatResponse> {
   const form = new FormData();
   form.append('question', opts.question);
+  if (opts.mode) form.append('mode', opts.mode);
   if (opts.employee_code) form.append('employee_code', opts.employee_code);
   if (opts.history?.length) form.append('history', JSON.stringify(opts.history));
   if (opts.file) form.append('file', opts.file, opts.file.name);

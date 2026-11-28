@@ -93,6 +93,9 @@ services:
       OLLAMA_ENABLED: ${OLLAMA_ENABLED:-true}
       OLLAMA_CHAT_MODEL: ${OLLAMA_CHAT_MODEL:-llama3.2}
       OLLAMA_EMBEDDING_MODEL: ${OLLAMA_EMBEDDING_MODEL:-nomic-embed-text}
+      # Self-hosted Redmine (Ask Agent + MCP). Use compose DNS, not localhost.
+      REDMINE_URL: ${REDMINE_DOCKER_URL:-http://redmine:3000}
+      REDMINE_API_KEY: ${REDMINE_API_KEY:-}
     ports: ["8000:8000"]
     depends_on:
       postgres: {condition: service_healthy}
@@ -122,11 +125,54 @@ services:
   redmine-mcp:
     build: ./hr-agent-integrations/redmine-mcp
     env_file: .env
+    environment:
+      # Reach Redmine on the compose network (not localhost)
+      REDMINE_URL: http://redmine:3000
+      REDMINE_API_KEY: ${REDMINE_API_KEY:-}
+      FASTMCP_HOST: 0.0.0.0
+      FASTMCP_PORT: "8022"
     profiles: ["integrations"]
     ports: ["8022:8022"]
+    depends_on:
+      - redmine
+
+  # Self-hosted Redmine (optional). Start with:
+  #   docker compose --profile redmine up -d redmine-db redmine
+  # UI: http://localhost:3000  (default login: admin / admin)
+  redmine-db:
+    image: postgres:16-alpine
+    profiles: ["redmine", "integrations"]
+    environment:
+      POSTGRES_DB: ${REDMINE_DB:-redmine}
+      POSTGRES_USER: ${REDMINE_DB_USER:-redmine}
+      POSTGRES_PASSWORD: ${REDMINE_DB_PASSWORD:-redmine}
+    volumes:
+      - redminedb:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redmine:
+    image: redmine:5.1
+    profiles: ["redmine", "integrations"]
+    ports: ["3000:3000"]
+    environment:
+      REDMINE_DB_POSTGRES: redmine-db
+      REDMINE_DB_DATABASE: ${REDMINE_DB:-redmine}
+      REDMINE_DB_USERNAME: ${REDMINE_DB_USER:-redmine}
+      REDMINE_DB_PASSWORD: ${REDMINE_DB_PASSWORD:-redmine}
+      REDMINE_SECRET_KEY_BASE: ${REDMINE_SECRET_KEY_BASE:-change-me-redmine-secret-key-base-local-dev-only}
+    volumes:
+      - redminefiles:/usr/src/redmine/files
+    depends_on:
+      redmine-db: {condition: service_healthy}
 
 volumes:
   pgdata:
   qdrantdata:
   miniodata:
   ollamadata:
+  redminedb:
+  redminefiles:
