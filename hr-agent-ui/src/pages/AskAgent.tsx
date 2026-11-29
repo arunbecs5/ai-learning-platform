@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { FileText, Paperclip, Send, Ticket, Users, X } from 'lucide-react';
+import { FileText, GitBranch, Paperclip, Send, Ticket, Users, X } from 'lucide-react';
 import { errorMessage } from '../api/client';
 import { askAgent, getEmployeeDetail, getWorkforceSummary, listEmployees } from '../api/hrms';
 import type { ChatResponse } from '../api/types';
@@ -14,7 +14,7 @@ import { PageHeader } from '../components/ui/PageHeader';
 import { Select } from '../components/ui/Select';
 import { formatMs, isFallbackMode } from '../lib/format';
 
-type Mode = 'document' | 'hrms' | 'redmine';
+type Mode = 'document' | 'hrms' | 'redmine' | 'gitlab';
 
 interface Turn {
   role: 'user' | 'assistant';
@@ -44,13 +44,28 @@ const REDMINE_QUICK = [
   'What tickets are open?',
 ];
 
+const GITLAB_QUICK = [
+  'List GitLab projects',
+  'Show open merge requests',
+  'List open GitLab issues',
+  'Search GitLab for hr-agent',
+  'Describe project root/hr-agent-demo',
+];
+
+function quickFor(mode: Mode) {
+  if (mode === 'document') return DOC_QUICK;
+  if (mode === 'redmine') return REDMINE_QUICK;
+  if (mode === 'gitlab') return GITLAB_QUICK;
+  return HRMS_QUICK;
+}
+
 export function AskAgentPage() {
   const [params] = useSearchParams();
-  const initialMode: Mode = params.get('employee') ? 'hrms' : params.get('mode') === 'redmine' ? 'redmine' : 'document';
+  const modeParam = params.get('mode');
+  const initialMode: Mode =
+    params.get('employee') ? 'hrms' : modeParam === 'redmine' || modeParam === 'gitlab' ? modeParam : 'document';
   const [mode, setMode] = useState<Mode>(initialMode);
-  const [question, setQuestion] = useState(
-    mode === 'document' ? DOC_QUICK[0] : mode === 'redmine' ? REDMINE_QUICK[0] : HRMS_QUICK[0],
-  );
+  const [question, setQuestion] = useState(quickFor(initialMode)[0]);
   const [employeeCode, setEmployeeCode] = useState(params.get('employee') || '');
   const [file, setFile] = useState<File | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -60,25 +75,21 @@ export function AskAgentPage() {
 
   useEffect(() => {
     const emp = params.get('employee');
+    const m = params.get('mode');
     if (emp) {
       setEmployeeCode(emp);
       setMode('hrms');
-    } else if (params.get('mode') === 'redmine') {
-      setMode('redmine');
+    } else if (m === 'redmine' || m === 'gitlab') {
+      setMode(m);
     }
   }, [params]);
 
   useEffect(() => {
     setTurns([]);
-    if (mode === 'document') {
-      setQuestion((q) => (HRMS_QUICK.includes(q) || REDMINE_QUICK.includes(q) ? DOC_QUICK[0] : q));
-    } else if (mode === 'redmine') {
-      setFile(null);
-      setQuestion((q) => (DOC_QUICK.includes(q) || HRMS_QUICK.includes(q) ? REDMINE_QUICK[0] : q));
-    } else {
-      setFile(null);
-      setQuestion((q) => (DOC_QUICK.includes(q) || REDMINE_QUICK.includes(q) ? HRMS_QUICK[0] : q));
-    }
+    const next = quickFor(mode);
+    const allOther = [...DOC_QUICK, ...HRMS_QUICK, ...REDMINE_QUICK, ...GITLAB_QUICK].filter((p) => !next.includes(p));
+    if (mode !== 'document') setFile(null);
+    setQuestion((q) => (allOther.includes(q) ? next[0] : q));
   }, [mode]);
 
   useEffect(() => {
@@ -157,14 +168,14 @@ export function AskAgentPage() {
     ];
   }, [employeesQ.data]);
 
-  const quick = mode === 'document' ? DOC_QUICK : mode === 'redmine' ? REDMINE_QUICK : HRMS_QUICK;
-  const chatMode = mode === 'hrms' || mode === 'redmine';
+  const quick = quickFor(mode);
+  const chatMode = mode === 'hrms' || mode === 'redmine' || mode === 'gitlab';
 
   return (
     <>
       <PageHeader
         title="Ask Agent"
-        description="HRMS/policy chat, Redmine tickets via MCP tools, or general PDF summarize/Q&A."
+        description="HRMS/policy chat, Redmine/GitLab via MCP tools, or general PDF summarize/Q&A."
         actions={
           <div className="flex flex-wrap gap-2">
             <Link to="/integrations/mcp">
@@ -194,6 +205,10 @@ export function AskAgentPage() {
           <Ticket className="h-4 w-4" aria-hidden />
           Redmine
         </Button>
+        <Button size="sm" variant={mode === 'gitlab' ? 'primary' : 'outline'} onClick={() => setMode('gitlab')}>
+          <GitBranch className="h-4 w-4" aria-hidden />
+          GitLab
+        </Button>
       </div>
 
       <div className="grid gap-4 lg:grid-cols-[1.4fr_1fr]">
@@ -213,7 +228,9 @@ export function AskAgentPage() {
                 ? 'Works for any PDF/TXT/DOCX — not tied to an employee.'
                 : mode === 'redmine'
                   ? 'Asks Redmine via the same tools as Redmine MCP (projects, issues, issue detail).'
-                  : 'Ask company headcount, leave, attendance, or policy. Short follow-ups like “by department?” use prior turns.'}
+                  : mode === 'gitlab'
+                    ? 'Asks GitLab via MCP tools (repos/projects, MRs, issues, search).'
+                    : 'Ask company headcount, leave, attendance, or policy. Short follow-ups like “by department?” use prior turns.'}
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -284,9 +301,13 @@ export function AskAgentPage() {
                       ? turns.length
                         ? 'Follow up, e.g. “show issue #1”…'
                         : 'Ask about Redmine projects or issues…'
-                      : turns.length
-                        ? 'Follow up, e.g. “active only” or “by department”…'
-                        : 'Ask about headcount, leave, attendance, or policy…'
+                      : mode === 'gitlab'
+                        ? turns.length
+                          ? 'Follow up, e.g. “show open MRs”…'
+                          : 'Ask about GitLab repos, MRs, or issues…'
+                        : turns.length
+                          ? 'Follow up, e.g. “active only” or “by department”…'
+                          : 'Ask about headcount, leave, attendance, or policy…'
                 }
               />
 
@@ -355,18 +376,22 @@ export function AskAgentPage() {
                 ? 'How document ask works'
                 : mode === 'redmine'
                   ? 'Redmine MCP tools'
-                  : isWorkforce
-                    ? 'Verify company headcount'
-                    : 'Verify against master data'}
+                  : mode === 'gitlab'
+                    ? 'GitLab MCP tools'
+                    : isWorkforce
+                      ? 'Verify company headcount'
+                      : 'Verify against master data'}
             </CardTitle>
             <CardDescription>
               {mode === 'document'
                 ? 'Document Agent extracts text and answers via Ollama when available.'
                 : mode === 'redmine'
                   ? 'Live calls to self-hosted Redmine (same REST as list_redmine_projects / issues).'
-                  : isWorkforce
-                    ? 'Live totals from GET /api/hrms/workforce — compare with the agent answer.'
-                    : 'Leave balances for the employee used in the last personal HRMS answer.'}
+                  : mode === 'gitlab'
+                    ? 'Live calls to GitLab (repos, MRs, issues — same as GitLab MCP).'
+                    : isWorkforce
+                      ? 'Live totals from GET /api/hrms/workforce — compare with the agent answer.'
+                      : 'Leave balances for the employee used in the last personal HRMS answer.'}
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -376,15 +401,30 @@ export function AskAgentPage() {
                 <li>Ask “Summarize…” or a specific question.</li>
                 <li>Also available from Agent Builder → Execute with an attachment.</li>
               </ol>
-            ) : mode === 'redmine' ? (
+            ) : mode === 'redmine' || mode === 'gitlab' ? (
               <div className="space-y-3 text-sm text-muted-foreground">
                 <ol className="list-decimal space-y-2 pl-4">
-                  <li>Open Ask Agent → Redmine (or go to /agents/ask?mode=redmine).</li>
-                  <li>Try a quick prompt, e.g. “List Redmine projects”.</li>
-                  <li>Follow up with “Summarize issue #1” or “Show open issues”.</li>
+                  <li>
+                    Open Ask Agent → {mode === 'gitlab' ? 'GitLab' : 'Redmine'} (or{' '}
+                    <code className="text-xs">/agents/ask?mode={mode}</code>).
+                  </li>
+                  <li>Try a quick prompt from the chips below the Ask button.</li>
+                  <li>
+                    {mode === 'gitlab'
+                      ? 'Follow up with MRs, issues, or “Describe project …”.'
+                      : 'Follow up with “Summarize issue #1” or “Show open issues”.'}
+                  </li>
                 </ol>
                 <p>
-                  UI: <a className="text-primary underline" href="http://localhost:3000" target="_blank" rel="noreferrer">localhost:3000</a>
+                  UI:{' '}
+                  <a
+                    className="text-primary underline"
+                    href={mode === 'gitlab' ? 'http://localhost:8929' : 'http://localhost:3000'}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    {mode === 'gitlab' ? 'localhost:8929' : 'localhost:3000'}
+                  </a>
                   {' · '}
                   MCP: <Link className="text-primary underline" to="/integrations/mcp">Integrations → MCP Servers</Link>
                 </p>

@@ -93,9 +93,11 @@ services:
       OLLAMA_ENABLED: ${OLLAMA_ENABLED:-true}
       OLLAMA_CHAT_MODEL: ${OLLAMA_CHAT_MODEL:-llama3.2}
       OLLAMA_EMBEDDING_MODEL: ${OLLAMA_EMBEDDING_MODEL:-nomic-embed-text}
-      # Self-hosted Redmine (Ask Agent + MCP). Use compose DNS, not localhost.
+      # Self-hosted Redmine / GitLab (Ask Agent + MCP). Use compose DNS, not localhost.
       REDMINE_URL: ${REDMINE_DOCKER_URL:-http://redmine:3000}
       REDMINE_API_KEY: ${REDMINE_API_KEY:-}
+      GITLAB_URL: ${GITLAB_DOCKER_URL:-http://gitlab}
+      GITLAB_TOKEN: ${GITLAB_TOKEN:-}
     ports: ["8000:8000"]
     depends_on:
       postgres: {condition: service_healthy}
@@ -119,8 +121,45 @@ services:
   gitlab-mcp:
     build: ./hr-agent-integrations/gitlab-mcp
     env_file: .env
+    environment:
+      # Prefer compose DNS when self-hosted GitLab profile is up; override via GITLAB_DOCKER_URL / .env
+      GITLAB_URL: ${GITLAB_DOCKER_URL:-${GITLAB_URL:-http://gitlab}}
+      GITLAB_TOKEN: ${GITLAB_TOKEN:-}
+      FASTMCP_HOST: 0.0.0.0
+      FASTMCP_PORT: "8021"
     profiles: ["integrations"]
     ports: ["8021:8021"]
+
+  # Self-hosted GitLab CE (optional, heavy — needs ~4GB+ RAM). Start with:
+  #   docker compose --profile gitlab up -d gitlab
+  # UI: http://localhost:8929  (root password: docker exec -it <gitlab> grep 'Password:' /etc/gitlab/initial_root_password)
+  gitlab:
+    image: gitlab/gitlab-ce:17.6.1-ce.0
+    profiles: ["gitlab", "integrations"]
+    hostname: gitlab
+    environment:
+      GITLAB_OMNIBUS_CONFIG: |
+        external_url 'http://localhost:8929'
+        nginx['listen_port'] = 80
+        nginx['listen_https'] = false
+        gitlab_rails['gitlab_shell_ssh_port'] = 2224
+        prometheus_monitoring['enable'] = false
+        puma['worker_processes'] = 2
+        sidekiq['concurrency'] = 5
+    ports:
+      - "8929:80"
+      - "2224:22"
+    volumes:
+      - gitlab_config:/etc/gitlab
+      - gitlab_logs:/var/log/gitlab
+      - gitlab_data:/var/opt/gitlab
+    shm_size: "256m"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost/-/readiness || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 30
+      start_period: 180s
 
   redmine-mcp:
     build: ./hr-agent-integrations/redmine-mcp
@@ -176,3 +215,6 @@ volumes:
   ollamadata:
   redminedb:
   redminefiles:
+  gitlab_config:
+  gitlab_logs:
+  gitlab_data:

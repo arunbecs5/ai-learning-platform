@@ -102,6 +102,8 @@ class Settings:
     max_upload_mb: int = 25
     redmine_url: str = ""
     redmine_api_key: str = field(default="", repr=False)
+    gitlab_url: str = ""
+    gitlab_token: str = field(default="", repr=False)
 
     @property
     def openai_configured(self) -> bool:
@@ -173,4 +175,6 @@ def get_settings() -> Settings:
         max_upload_mb=max(1, _env_int("MAX_UPLOAD_MB", 25)),
         redmine_url=_env("REDMINE_URL"),
         redmine_api_key=_env("REDMINE_API_KEY"),
+        gitlab_url=_env("GITLAB_URL"),
+        gitlab_token=_env("GITLAB_TOKEN"),
     )

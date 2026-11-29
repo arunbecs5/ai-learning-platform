@@ -260,12 +260,12 @@ ON CONFLICT (provider, model) DO NOTHING;
 
 INSERT INTO mcp_servers (name, url, transport, status, tools)
 SELECT 'GitLab MCP', 'http://gitlab-mcp:8021/mcp', 'streamable-http', 'unknown',
-  '[{"name":"list_gitlab_projects","description":"List GitLab projects for the authenticated user"}]'::jsonb
+  '[{"name":"list_gitlab_projects","description":"List GitLab projects/repos"},{"name":"get_gitlab_project","description":"Get one GitLab project"},{"name":"list_gitlab_merge_requests","description":"List merge requests for a project"},{"name":"list_gitlab_issues","description":"List GitLab issues"},{"name":"search_gitlab","description":"Search GitLab projects/issues/MRs"}]'::jsonb
 WHERE NOT EXISTS (SELECT 1 FROM mcp_servers WHERE name = 'GitLab MCP');
 
 INSERT INTO mcp_servers (name, url, transport, status, tools)
 SELECT 'Redmine MCP', 'http://redmine-mcp:8022/mcp', 'streamable-http', 'unknown',
-  '[{"name":"list_redmine_projects","description":"List Redmine projects"}]'::jsonb
+  '[{"name":"list_redmine_projects","description":"List Redmine projects"},{"name":"list_redmine_issues","description":"List Redmine issues"},{"name":"get_redmine_issue","description":"Get one Redmine issue by id"}]'::jsonb
 WHERE NOT EXISTS (SELECT 1 FROM mcp_servers WHERE name = 'Redmine MCP');
 
 INSERT INTO evaluation_datasets (name, description)

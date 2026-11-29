@@ -12,6 +12,7 @@ from app.services.document_ask import DEFAULT_QUESTION, ask_about_bytes
 from app.services.llm import get_llm_service
 from app.services.parsing import SUPPORTED_EXTENSIONS, extension_of
 from app.services.qdrant_store import get_knowledge_store
+from app.services.gitlab_ask import handle_gitlab_ask
 from app.services.redmine_ask import handle_redmine_ask
 
 router = APIRouter(prefix="/api", tags=["chat"])
@@ -52,15 +53,21 @@ async def chat_ask(
     file: UploadFile | None = File(None),
     pool=Depends(get_pool),
 ):
-    """Ask any agent path: HRMS/policy, Redmine MCP tools, or document summarize/Q&A with an attachment."""
+    """Ask any agent path: HRMS/policy, Redmine/GitLab MCP tools, or document summarize/Q&A."""
     q = (question or "").strip()
     turns = _parse_history(history)
     ask_mode = (mode or "").strip().lower()
 
-    if ask_mode in {"redmine", "mcp-redmine", "integrations"}:
+    if ask_mode in {"redmine", "mcp-redmine"}:
         if not q:
             raise HTTPException(status_code=422, detail="question is required for Redmine mode")
         return await handle_redmine_ask(
+            pool, get_llm_service(), question=q, history=turns, user_email=user_email)
+
+    if ask_mode in {"gitlab", "mcp-gitlab"}:
+        if not q:
+            raise HTTPException(status_code=422, detail="question is required for GitLab mode")
+        return await handle_gitlab_ask(
             pool, get_llm_service(), question=q, history=turns, user_email=user_email)
 
     if file is not None and file.filename:

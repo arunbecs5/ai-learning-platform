@@ -72,7 +72,7 @@ export async function askAgent(opts: {
   employee_code?: string;
   file?: File | null;
   history?: { role: string; content: string }[];
-  mode?: 'document' | 'hrms' | 'redmine';
+  mode?: 'document' | 'hrms' | 'redmine' | 'gitlab';
 }): Promise<ChatResponse> {
   const form = new FormData();
   form.append('question', opts.question);
