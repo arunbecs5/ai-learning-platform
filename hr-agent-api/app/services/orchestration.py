@@ -32,7 +32,13 @@ from app.services import hrms, retrieval, usage
 from app.services.chat_orchestrator import DEFAULT_ANSWER, MIN_DEMO_SCORE
 from app.services.chat_orchestrator import _intent as _legacy_intent
 from app.services.embeddings import MODE_DEMO
-from app.services.llm import DEMO_MODEL, estimate_tokens, get_llm_service
+from app.services.llm import (
+    DEMO_MODEL,
+    DOCUMENT_SYSTEM_PROMPT,
+    HRMS_SYSTEM_PROMPT,
+    estimate_tokens,
+    get_llm_service,
+)
 from app.services.qdrant_store import get_knowledge_store
 
 logger = logging.getLogger("hr_agent.orchestration")
@@ -221,6 +227,30 @@ async def workforce_node(state: State, config: RunnableConfig) -> State:
 
 
 async def general_node(state: State, config: RunnableConfig) -> State:
+    """Fall back to any indexed knowledge base (uploaded resumes/docs) before the capability blurb."""
+    from app.services.chat_orchestrator import _search_knowledge_bases
+
+    pool = _pool(config)
+    async with _rec(config).step("retrieval", "knowledge_base_search_general",
+                                 {"query": state["query"]}) as s:
+        hit, kb_mode, notices = await _search_knowledge_bases(pool, state["query"])
+        s.output = {
+            "hit": bool(hit),
+            "filename": (hit or {}).get("filename"),
+            "score": (hit or {}).get("score"),
+            "embedding_mode": kb_mode,
+        }
+    if hit:
+        return {
+            "agent": "Knowledge Agent",
+            "context": hit.get("content") or DEFAULT_ANSWER,
+            "sources": [{
+                "title": str(hit.get("title") or hit.get("filename") or "Document"),
+                "source": str(hit.get("filename") or hit.get("knowledge_base") or "knowledge_base"),
+            }],
+            "embedding_mode": kb_mode or hit.get("embedding_mode"),
+            "notices": list(notices),
+        }
     async with _rec(config).step("respond", "general_assistant", {"query": state["query"]}) as s:
         s.output = {"note": "No specialist tool matched; returning capability summary"}
     return {"context": DEFAULT_ANSWER}
@@ -228,10 +258,22 @@ async def general_node(state: State, config: RunnableConfig) -> State:
 
 async def finalize(state: State, config: RunnableConfig) -> State:
     llm = get_llm_service()
+    agent = state.get("agent") or ""
+    sources = state.get("sources") or []
+    from_kb = bool(sources) and not any(str(s.get("source") or "").startswith("hrms.") for s in sources)
+    system_prompt = (
+        DOCUMENT_SYSTEM_PROMPT
+        if from_kb or agent in ("HR Policy Agent", "Knowledge Agent")
+        else HRMS_SYSTEM_PROMPT
+    )
     async with _rec(config).step("llm", "finalize_answer",
                                  {"query": state["query"], "context_chars": len(state.get("context", "")),
                                   "agent": state["agent"]}) as s:
-        result = await llm.complete(state["query"], state.get("context", DEFAULT_ANSWER))
+        result = await llm.complete(
+            state["query"],
+            state.get("context", DEFAULT_ANSWER),
+            system_prompt=system_prompt,
+        )
         s.model, s.tokens = result.model, result.input_tokens + result.output_tokens
         s.output = {"mode": result.mode, "provider": result.provider, "fallback_reason": result.fallback_reason,
                     "input_tokens": result.input_tokens, "output_tokens": result.output_tokens,

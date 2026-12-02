@@ -10,7 +10,7 @@ import time
 import uuid
 from typing import Any
 
-from app.services.llm import LLMService
+from app.services.llm import DOCUMENT_SYSTEM_PROMPT, LLMService
 from app.services.parsing import ParsingError, extension_of, parse_document
 from app.services.usage import record_usage
 
@@ -63,7 +63,7 @@ async def ask_about_bytes(
     )
 
     t1 = time.perf_counter()
-    result = await llm.complete(q, context_answer)
+    result = await llm.complete(q, context_answer, system_prompt=DOCUMENT_SYSTEM_PROMPT)
     steps.append({
         "name": "llm_complete", "type": "llm", "status": "completed",
         "latency_ms": int((time.perf_counter() - t1) * 1000),

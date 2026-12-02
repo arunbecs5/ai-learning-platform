@@ -18,8 +18,8 @@ import asyncpg
 from app.core.config import get_settings
 from app.core.errors import NotFoundError
 from app.services import kb_vectors
-from app.services.embeddings import MODE_DEMO, get_embedding_service, mode_label
-from app.services.llm import get_llm_service
+from app.services.embeddings import MODE_DEMO, get_embedding_service, mode_label, offline_vector
+from app.services.llm import DOCUMENT_SYSTEM_PROMPT, get_llm_service
 
 logger = logging.getLogger("hr_agent.retrieval")
 
@@ -160,7 +160,7 @@ async def rag_answer(query: str, results: list[dict[str, Any]]) -> dict[str, Any
                 "llm": {"mode": MODE_DEMO, "provider": MODE_DEMO, "model": "none", "input_tokens": 0,
                         "output_tokens": 0, "fallback_reason": "No retrieved context"}, "sources": []}
     context = _build_context(results)
-    llm = await get_llm_service().complete(query, context)
+    llm = await get_llm_service().complete(query, context, system_prompt=DOCUMENT_SYSTEM_PROMPT)
     answer = llm.text
     if llm.mode == MODE_DEMO:
         answer = f"Based on the most relevant document passage ({results[0]['title']}): {results[0]['content']}"

@@ -14,14 +14,31 @@ logger = logging.getLogger("hr_agent.llm")
 
 DEMO_MODEL = "deterministic-demo"
 
-SYSTEM_PROMPT = (
+# Used for attendance / leave / workforce tool answers (structured HRMS data).
+HRMS_SYSTEM_PROMPT = (
     "You are an HRMS assistant. Answer only from supplied authorized HRMS or policy context. "
     "If context is insufficient, say so. Never invent employee or policy facts. "
-    "Do not disclose other employees' personal data. "
+    "Do not disclose other employees' personal data from the live HRMS database. "
     "When authorized context already contains the answer (for example headcount), state it directly. "
     "Do not claim you lack access, do not offer to check a dashboard later, and do not ask "
     "clarifying questions when the context is already enough. Keep answers concise."
 )
+
+# Used for knowledge-base RAG and attach-and-ask document Q&A (user-uploaded files).
+DOCUMENT_SYSTEM_PROMPT = (
+    "You are a document Q&A assistant for a knowledge platform. "
+    "Answer using only the supplied document context (retrieved passages or extracted text). "
+    "Uploaded resumes, profiles, policies, and other files in that context are authorized for this demo — "
+    "summarize and answer from them freely. Do not refuse on privacy or 'HRMS access' grounds when "
+    "the answer is present in the supplied context. "
+    "When the user asks to summarize a person or document and the context contains that material, "
+    "produce a clear summary from the passages — do not say the context is insufficient if relevant text is present. "
+    "Only say you could not find the answer when the context truly has no related content. "
+    "Never invent facts that are not in the context. Keep answers concise and factual."
+)
+
+# Backward-compatible alias (HRMS paths).
+SYSTEM_PROMPT = HRMS_SYSTEM_PROMPT
 
 
 @dataclass(frozen=True)
@@ -86,8 +103,14 @@ class LLMService:
             return [MODE_OPENAI, MODE_OLLAMA]
         return [MODE_OLLAMA, MODE_OPENAI]
 
-    async def complete(self, question: str, context_answer: str,
-                       history: list[dict[str, str]] | None = None) -> LLMResult:
+    async def complete(
+        self,
+        question: str,
+        context_answer: str,
+        history: list[dict[str, str]] | None = None,
+        *,
+        system_prompt: str | None = None,
+    ) -> LLMResult:
         """Polish `context_answer` with a live LLM; on failure return it unchanged, labeled demo-fallback."""
         fallback_tokens_in = estimate_tokens(question)
         reasons: list[str] = []
@@ -101,12 +124,18 @@ class LLMService:
                     bits.append(f"{role}: {content}")
             if bits:
                 prior = "Conversation so far:\n" + "\n".join(bits) + "\n\n"
+        prompt = (system_prompt or HRMS_SYSTEM_PROMPT).strip() or HRMS_SYSTEM_PROMPT
+        context_label = (
+            "Document context (use this as the source of truth)"
+            if prompt == DOCUMENT_SYSTEM_PROMPT
+            else "Authorized context (use this as the source of truth)"
+        )
         user_content = (
             f"{prior}Current question: {question}\n"
-            f"Authorized context (use this as the source of truth):\n{context_answer}"
+            f"{context_label}:\n{context_answer}"
         )
         messages = [
-            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "system", "content": prompt},
             {"role": "user", "content": user_content},
         ]
 

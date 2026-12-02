@@ -13,7 +13,13 @@ from app.schemas.chat import ChatTurn, Question
 from app.services import hrms, retrieval, usage
 from app.services.embeddings import MODE_DEMO
 from app.services.employee_resolve import resolve_employee
-from app.services.llm import DEMO_MODEL, LLMService, estimate_tokens
+from app.services.llm import (
+    DEMO_MODEL,
+    DOCUMENT_SYSTEM_PROMPT,
+    HRMS_SYSTEM_PROMPT,
+    LLMService,
+    estimate_tokens,
+)
 from app.services.qdrant_store import KnowledgeStore
 
 logger = logging.getLogger("hr_agent.chat")
@@ -123,7 +129,25 @@ def _format_workforce(data: dict[str, Any], focus: str | None = None) -> str:
             f"({active} active, {inactive} inactive). By department: {dept_bits}.")
 
 
-async def _policy_from_knowledge_bases(pool: asyncpg.Pool, question: str) -> tuple[dict[str, Any] | None, str | None, list[str]]:
+def _pack_kb_context(hits: list[dict[str, Any]], limit_chars: int = 6000) -> str:
+    """Join top retrieved chunks so the LLM can summarize whole profiles/docs."""
+    parts, used = [], 0
+    for i, h in enumerate(hits, start=1):
+        title = h.get("title") or h.get("filename") or "Document"
+        filename = h.get("filename") or ""
+        content = (h.get("content") or "").strip()
+        if not content:
+            continue
+        block = f"[{i}] {title} ({filename}): {content}"
+        if used + len(block) > limit_chars:
+            break
+        parts.append(block)
+        used += len(block)
+    return "\n\n".join(parts)
+
+
+async def _search_knowledge_bases(pool: asyncpg.Pool, question: str) -> tuple[dict[str, Any] | None, str | None, list[str]]:
+    """Best multi-chunk context across indexed knowledge bases (policies, resumes, uploaded docs)."""
     notices: list[str] = []
     async with pool.acquire() as conn:
         kbs = await conn.fetch(
@@ -133,22 +157,56 @@ async def _policy_from_knowledge_bases(pool: asyncpg.Pool, question: str) -> tup
     best: dict[str, Any] | None = None
     embedding_mode: str | None = None
     for kb in kbs:
-        out = await retrieval.search_kb(pool, str(kb["id"]), question, top_k=3)
-        embedding_mode = (out.get("embedding") or {}).get("mode") or embedding_mode
+        out = await retrieval.search_kb(pool, str(kb["id"]), question, top_k=5)
+        kb_mode = (out.get("embedding") or {}).get("mode") or MODE_DEMO
+        embedding_mode = kb_mode or embedding_mode
         hits = out.get("results") or []
         if not hits:
             continue
-        hit = hits[0]
-        score = float(hit.get("score") or 0)
-        mode = (hit.get("embedding_mode") or embedding_mode or MODE_DEMO)
-        if mode == MODE_DEMO and score < MIN_DEMO_SCORE:
+        usable = [
+            h for h in hits
+            if float(h.get("score") or 0) >= (MIN_DEMO_SCORE if kb_mode == MODE_DEMO else 0)
+        ]
+        if not usable:
             continue
+        top = usable[0]
+        score = float(top.get("score") or 0)
         if best is None or score > float(best.get("score") or -1):
-            best = {**hit, "knowledge_base": kb["name"], "backend": out.get("backend")}
-            embedding_mode = mode
+            packed = _pack_kb_context(usable)
+            best = {
+                **top,
+                "content": packed or top.get("content"),
+                "knowledge_base": kb["name"],
+                "backend": out.get("backend"),
+                "hits": usable,
+            }
+            embedding_mode = kb_mode
             if out.get("notes"):
                 notices.extend(str(n) for n in out["notes"] if n)
     return best, embedding_mode, notices
+
+
+def _apply_kb_hit(route: Route, hit: dict[str, Any], kb_mode: str | None) -> None:
+    route.embedding_mode = kb_mode or hit.get("embedding_mode")
+    route.answer = hit.get("content") or "I could not find matching content in your knowledge bases."
+    hit_list = hit.get("hits") or [hit]
+    seen: set[tuple[str, str]] = set()
+    sources: list[dict[str, str]] = []
+    for h in hit_list:
+        title = str(h.get("title") or h.get("filename") or "Document")
+        source = str(h.get("filename") or hit.get("knowledge_base") or "knowledge_base")
+        key = (title, source)
+        if key in seen:
+            continue
+        seen.add(key)
+        sources.append({"title": title, "source": source})
+    route.sources = sources or [{
+        "title": str(hit.get("title") or hit.get("filename") or "Document"),
+        "source": str(hit.get("filename") or hit.get("knowledge_base") or "knowledge_base"),
+    }]
+    if route.embedding_mode == MODE_DEMO:
+        route.notices.append(
+            "Knowledge search used knowledge-base vectors in demo-fallback mode (not OpenAI embeddings).")
 
 
 async def _route(pool: asyncpg.Pool, store: KnowledgeStore, question: str, employee_code: str,
@@ -176,18 +234,10 @@ async def _route(pool: asyncpg.Pool, store: KnowledgeStore, question: str, emplo
                             for x in rows) + ".")
     elif intent == "policy":
         route.agent = "HR Policy Agent"
-        hit, kb_mode, kb_notices = await _policy_from_knowledge_bases(pool, question)
+        hit, kb_mode, kb_notices = await _search_knowledge_bases(pool, question)
         route.notices.extend(kb_notices)
         if hit:
-            route.embedding_mode = kb_mode or hit.get("embedding_mode")
-            route.answer = hit.get("content") or "I could not find a matching policy document."
-            route.sources = [{
-                "title": str(hit.get("title") or hit.get("filename") or "Policy"),
-                "source": str(hit.get("filename") or hit.get("knowledge_base") or "knowledge_base"),
-            }]
-            if route.embedding_mode == MODE_DEMO:
-                route.notices.append(
-                    "Policy search used knowledge-base vectors in demo-fallback mode (not OpenAI embeddings).")
+            _apply_kb_hit(route, hit, kb_mode)
         else:
             outcome = await store.search(question, limit=3)
             route.embedding_mode = outcome.embedding_mode
@@ -203,6 +253,16 @@ async def _route(pool: asyncpg.Pool, store: KnowledgeStore, question: str, emplo
                 )
             if outcome.embedding_mode == MODE_DEMO:
                 route.notices.append("Legacy policy store used offline demo-fallback vectors (not OpenAI embeddings).")
+    else:
+        # general — try indexed knowledge bases (resumes, uploaded docs, policies) before the capability blurb
+        hit, kb_mode, kb_notices = await _search_knowledge_bases(pool, question)
+        route.notices.extend(kb_notices)
+        if hit:
+            route.agent = "Knowledge Agent"
+            _apply_kb_hit(route, hit, kb_mode)
+        else:
+            route.agent = "HR Assistant"
+            route.answer = DEFAULT_ANSWER
     return route
 
 
@@ -222,12 +282,19 @@ async def handle_chat(pool: asyncpg.Pool, store: KnowledgeStore, llm: LLMService
     try:
         route = await _route(pool, store, effective, resolved.employee_code, intent)
         agent = route.agent
-        # For workforce/general tool answers, keep the factual answer stable — still allow LLM polish
-        # but pass conversation so follow-ups stay grounded.
+        # Document/KB answers use a prompt that allows Q&A over uploaded files (resumes, policies).
+        # Structured HRMS tool answers keep the stricter HRMS prompt.
+        from_kb = bool(route.sources) and not any(
+            (s.get("source") or "").startswith("hrms.") for s in route.sources
+        )
+        system_prompt = DOCUMENT_SYSTEM_PROMPT if from_kb or intent in ("policy", "general") else HRMS_SYSTEM_PROMPT
+        if intent in ("workforce", "attendance", "leave"):
+            system_prompt = HRMS_SYSTEM_PROMPT
         result = await llm.complete(
             req.question,
             route.answer,
             history=[{"role": t.role, "content": t.content} for t in history[-6:]],
+            system_prompt=system_prompt,
         )
     except Exception:
         latency = int((time.perf_counter() - started) * 1000)
